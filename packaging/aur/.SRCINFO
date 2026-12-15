@@ -1,6 +1,6 @@
 pkgbase = hyprspanso
 	pkgdesc = espanso-compatible trigger/replace text expander for Hyprland/Wayland
-	pkgver = 0.15.2
+	pkgver = 0.15.3
 	pkgrel = 1
 	url = https://github.com/letoloke/hyprspanso
 	install = hyprspanso.install
@@ -13,7 +13,7 @@ pkgbase = hyprspanso
 	depends = wtype
 	depends = wl-clipboard
 	depends = libxkbcommon
-	source = hyprspanso-0.15.2.tar.gz::https://github.com/letoloke/hyprspanso/archive/refs/tags/v0.15.2.tar.gz
-	sha256sums = 3acb322a61b395e0c2fb5e0551d89d3f22b635ac93cb127746ea1773cdcd923f
+	source = hyprspanso-0.15.3.tar.gz::https://github.com/letoloke/hyprspanso/archive/refs/tags/v0.15.3.tar.gz
+	sha256sums = 37ca0293f952a05d984e32e45abdc276e0154425417c1c8c25f2841648b6395d
 
 pkgname = hyprspanso

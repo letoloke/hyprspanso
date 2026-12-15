@@ -1,7 +1,7 @@
 # Maintainer: Ricardo Molina <molina26ricardo@gmail.com>
 
 pkgname=hyprspanso
-pkgver=0.15.2
+pkgver=0.15.3
 pkgrel=1
 pkgdesc='espanso-compatible trigger/replace text expander for Hyprland/Wayland'
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ depends=('wtype' 'wl-clipboard' 'libxkbcommon')
 makedepends=('cargo' 'rust' 'pkgconf')
 install="$pkgname.install"
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('3acb322a61b395e0c2fb5e0551d89d3f22b635ac93cb127746ea1773cdcd923f')
+sha256sums=('37ca0293f952a05d984e32e45abdc276e0154425417c1c8c25f2841648b6395d')
 
 build() {
   cd "$pkgname-$pkgver"
