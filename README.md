@@ -277,7 +277,7 @@ lands back where you were.
 hyprspanso daemon            run the expander
 hyprspanso init              choose the match folder (first run) + examples
 hyprspanso config            show where matches are read from
-hyprspanso config set DIR    point at another folder, saved for next start
+hyprspanso config set DIR    point at another folder and restart the daemon
 hyprspanso check             validate match files, list skipped matches
 hyprspanso list [filter]     print triggers
 hyprspanso export [--format leantype|tsv|json] [--output FILE | --stdout]

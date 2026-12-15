@@ -80,9 +80,13 @@ installations can pass it directly:
 
 ```bash
 hyprspanso init --config-dir ~/Documents/snippets
-hyprspanso config set ~/Documents/snippets   # change it later
+hyprspanso config set ~/Documents/snippets   # change it later; restarts the daemon
 hyprspanso config                            # show what is in effect
 ```
+
+`config set DIR` (and `config unset`) is a single command: it saves the path, prints the new
+location and match count, restarts `hyprspanso.service` if it is active or enabled, and prints the
+daemon's status. Use `--no-restart` to only save and restart later.
 
 Resolution order, highest first:
 
@@ -196,7 +200,6 @@ point hyprspanso straight at it — no symlink required:
 
 ```bash
 hyprspanso config set "$HOME/Insync/you@example.com/Google Drive/espanso"
-systemctl --user restart hyprspanso
 ```
 
 The folder is stored in `~/.config/hyprspanso/config.json`, so it survives

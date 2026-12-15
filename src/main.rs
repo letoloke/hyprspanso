@@ -149,25 +149,26 @@ fn run_init(args: &[String]) -> Result<()> {
 }
 
 fn run_config(args: &[String]) -> Result<()> {
+    let no_restart = args.iter().any(|arg| arg == "--no-restart");
+
     match args.get(1).map(String::as_str) {
         Some("set") => {
             let Some(dir) = args.get(2) else {
-                anyhow::bail!("usage: hyprspanso config set <directory>");
+                anyhow::bail!("usage: hyprspanso config set <directory> [--no-restart]");
             };
             let path = config::expand_path(dir);
             let mut settings = config::load_settings();
             settings.config_dir = Some(path.clone());
             config::save_settings(&settings)?;
             println!("config_dir = {}", path.display());
-            println!("Restart the daemon to apply it: systemctl --user restart hyprspanso");
-            Ok(())
+            apply_config(no_restart)
         }
         Some("unset") => {
             let mut settings = config::load_settings();
             settings.config_dir = None;
             config::save_settings(&settings)?;
             println!("Cleared {}", config::settings_path().display());
-            Ok(())
+            apply_config(no_restart)
         }
         _ => {
             let (root, source) = config::resolve_root();
@@ -188,6 +189,77 @@ fn run_config(args: &[String]) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// After `config set|unset`: print the resolved location and match count, and
+/// restart the daemon so the change takes effect in the same command.
+fn apply_config(no_restart: bool) -> Result<()> {
+    let (root, source) = config::resolve_root();
+    let set = config::load(&root);
+    let match_dir = config::match_dir(&root);
+
+    println!("config root : {} ({})", root.display(), source.label());
+    println!("matches dir : {}", match_dir.display());
+    println!(
+        "matches     : {} from {} file(s)",
+        set.entries.len(),
+        set.files.len()
+    );
+    if !match_dir.is_dir() {
+        println!(
+            "warning     : {} does not exist — the folder must contain match/",
+            match_dir.display()
+        );
+    } else if set.entries.is_empty() {
+        println!(
+            "warning     : no matches loaded — check the folder name and that it contains match/"
+        );
+    }
+
+    if no_restart {
+        println!("Restart the daemon to apply it: systemctl --user restart hyprspanso");
+        return Ok(());
+    }
+
+    let active = systemctl_user(&["is-active", "--quiet", "hyprspanso"]);
+    let enabled = systemctl_user(&["is-enabled", "--quiet", "hyprspanso"]);
+    if !active && !enabled {
+        println!(
+            "daemon      : not running (start it with: systemctl --user enable --now hyprspanso)"
+        );
+        return Ok(());
+    }
+    if !systemctl_user(&["restart", "hyprspanso"]) {
+        println!("daemon      : could not restart — run: systemctl --user restart hyprspanso");
+        return Ok(());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    match daemon_status_line() {
+        Some(line) => println!("daemon      : restarted ({line})"),
+        None => println!("daemon      : restarted"),
+    }
+    Ok(())
+}
+
+fn systemctl_user(args: &[&str]) -> bool {
+    Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn daemon_status_line() -> Option<String> {
+    let mut stream = UnixStream::connect(daemon::socket_path()).ok()?;
+    writeln!(stream, "STATUS").ok()?;
+    stream.flush().ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    let line = line.trim().to_string();
+    (!line.is_empty()).then_some(line)
 }
 
 const HYPR_LUA_RULE: &str = r#"-- hyprspanso: floating snippet windows (search, picker, forms)
@@ -463,8 +535,8 @@ COMMANDS:
     daemon [--dry-run]   Run the expander daemon
     init [--config-dir DIR] [--force] [--no-input]
                          Choose the match folder, save it, write the examples
-    config [set DIR|unset]
-                         Show where matches are read from, or change it
+    config [set DIR [--no-restart] | unset]
+                         Show or change the match folder; `set` restarts the daemon
     setup-hyprland [--print]
                          Add the floating-window rule to your Hyprland config
     check                Validate the espanso match files and print a summary

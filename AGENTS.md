@@ -111,7 +111,8 @@ These each fixed a real failure seen in the field; keep them when touching the c
   `hyprspanso-snippets.txt` (export).
 - Resolution: `HYPRSPANSO_CONFIG` > `~/.config/hyprspanso/config.json` `config_dir` >
   `$XDG_CONFIG_HOME/espanso`. Reject empty/relative env values. `paths` are expanded
-  (`~/x`, relative → cwd).
+  (`~/x`, relative → cwd). `config set|unset` save the setting, print matches and restart an
+  active/enabled `hyprspanso.service` in the same command (`--no-restart` opts out).
 - Duplicate triggers are kept (disambiguation groups); unknown vars/forms are skipped with
   a reason printed by `check`. Trailing newlines of `replace:` block scalars are stripped.
 - Supported: `trigger(s)`, `replace`, `word`, `propagate_case`, `force_clipboard`, `label`,
