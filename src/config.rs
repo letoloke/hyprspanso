@@ -4,7 +4,7 @@
 //! espanso's engine (vars, forms, scripts, images, html/markdown) is reported
 //! as skipped instead of silently disappearing.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_yaml::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -226,6 +226,92 @@ fn default_root() -> PathBuf {
 
 pub fn match_dir(root: &Path) -> PathBuf {
     root.join("match")
+}
+
+/// File written by the search TUI's quick-add form (`Ctrl-A`). Kept separate
+/// from the user's espanso files so the loader stays read-only for those.
+pub const TUI_MATCH_FILE: &str = "hyprspanso.yml";
+
+/// Append a simple `trigger`/`replace` match to `<root>/match/hyprspanso.yml`
+/// (created on first use). The resulting YAML is validated before writing.
+pub fn append_tui_match(root: &Path, trigger: &str, replace: &str) -> Result<PathBuf> {
+    let dir = match_dir(root);
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("cannot create {}", dir.display()))?;
+    let path = dir.join(TUI_MATCH_FILE);
+
+    let mut entry = serde_yaml::Mapping::new();
+    entry.insert(Value::String("trigger".into()), Value::String(trigger.into()));
+    entry.insert(Value::String("replace".into()), Value::String(replace.into()));
+    let raw = serde_yaml::to_string(&Value::Mapping(entry))?;
+    let mut item = String::new();
+    let mut lines = raw.lines();
+    let first = lines.next().unwrap_or("trigger: ''");
+    item.push_str("  - ");
+    item.push_str(first);
+    item.push('\n');
+    for line in lines {
+        if line.is_empty() {
+            item.push('\n');
+        } else {
+            item.push_str("    ");
+            item.push_str(line);
+            item.push('\n');
+        }
+    }
+
+    let existing = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.into()),
+    };
+
+    let old_doc: Option<Value> = if existing.trim().is_empty() {
+        None
+    } else {
+        Some(
+            serde_yaml::from_str(&existing)
+                .with_context(|| format!("{} is not valid YAML", path.display()))?,
+        )
+    };
+    let content = match old_doc {
+        None | Some(Value::Null) => format!(
+            "# Created by the hyprspanso search TUI (Ctrl-A).\nmatches:\n{item}"
+        ),
+        Some(Value::Mapping(ref map))
+            if matches!(map.get("matches"), Some(Value::Sequence(_))) =>
+        {
+            let mut text = existing;
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&item);
+            text
+        }
+        Some(Value::Sequence(_)) => {
+            let mut text = existing;
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&item.trim_start_matches("  "));
+            text
+        }
+        Some(_) => {
+            anyhow::bail!(
+                "{} has no `matches:` list; open it with Ctrl-E and edit manually",
+                path.display()
+            );
+        }
+    };
+    let doc: Value = serde_yaml::from_str(&content)
+        .with_context(|| format!("{} would become invalid YAML; not modified", path.display()))?;
+    match &doc {
+        Value::Mapping(map) if matches!(map.get("matches"), Some(Value::Sequence(_))) => {}
+        Value::Sequence(_) => {}
+        _ => anyhow::bail!("{} would not contain a `matches:` list; not modified", path.display()),
+    }
+    fs::write(&path, content).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(path)
 }
 
 pub fn load(root: &Path) -> MatchSet {
@@ -646,6 +732,24 @@ mod tests {
         let path = expand_path("relative/dir");
         assert!(path.is_absolute(), "{path:?} should be absolute");
         assert!(path.ends_with("relative/dir"));
+    }
+
+    #[test]
+    fn append_tui_match_creates_and_reloads() {
+        let root = std::env::temp_dir().join(format!("hyprspanso-tui-add-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = append_tui_match(&root, "hola ", "Hola: \"mundo\"\nsegunda línea").unwrap();
+        assert_eq!(path, match_dir(&root).join(TUI_MATCH_FILE));
+        let path = append_tui_match(&root, "firma ", "Ricardo").unwrap();
+        assert_eq!(path, match_dir(&root).join(TUI_MATCH_FILE));
+        let set = load(&root);
+        assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+        assert_eq!(set.entries.len(), 2);
+        assert_eq!(set.entries[0].trigger, "hola ");
+        assert_eq!(set.entries[0].replace, "Hola: \"mundo\"\nsegunda línea");
+        assert_eq!(set.entries[1].trigger, "firma ");
+        assert_eq!(set.entries[1].replace, "Ricardo");
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

@@ -107,8 +107,9 @@ These each fixed a real failure seen in the field; keep them when touching the c
 
 ### Config (`config.rs`)
 
-- Match files are read-only; the only file written in the config dir is
-  `hyprspanso-snippets.txt` (export).
+- Espanso match files are read-only; the only files written in the config dir are
+  `hyprspanso-snippets.txt` (export) and the TUI-owned `match/hyprspanso.yml`
+  (appended by `Ctrl-A` in the search window, validated as YAML before writing).
 - Resolution: `HYPRSPANSO_CONFIG` > `~/.config/hyprspanso/config.json` `config_dir` >
   `$XDG_CONFIG_HOME/espanso`. Reject empty/relative env values. `paths` are expanded
   (`~/x`, relative → cwd). `config set|unset` save the setting, print matches and restart an

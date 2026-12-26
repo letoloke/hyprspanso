@@ -329,6 +329,11 @@ user-owned and survives Omarchy updates.
 
 * type to fuzzy-filter (matches trigger **and** replacement text)
 * `↑`/`↓` or `Ctrl-N`/`Ctrl-P` to move, `Enter` to insert, `Esc` to cancel
+* `Ctrl-A` opens a quick **new match** form (trigger + replace; `Enter` on
+  trigger moves to replace, `Alt+Enter` adds a newline, `Enter` on replace or
+  `Ctrl-S` saves, `Esc` cancels). It appends to `<match-folder>/hyprspanso.yml`
+  (created on first use), so your espanso files are never modified, and asks the
+  daemon to reload immediately
 * `Ctrl-E` opens the highlighted match's file in `$VISUAL`/`$EDITOR`
   (falls back to `omarchy-launch-editor`, then `xdg-open`); terminal editors are
   suspended and resumed in place, GUI editors open alongside

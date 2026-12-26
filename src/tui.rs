@@ -5,10 +5,10 @@ use crate::config::{self, MatchEntry};
 use crate::matcher;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -33,6 +33,7 @@ pub fn run(target: Option<String>) -> Result<()> {
         target,
         root,
         sock,
+        adding: None,
     };
     app.refresh();
     app.connect();
@@ -55,6 +56,31 @@ struct App {
     target: Option<String>,
     root: PathBuf,
     sock: PathBuf,
+    adding: Option<AddMatchForm>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddField {
+    Trigger,
+    Replace,
+}
+
+struct AddMatchForm {
+    trigger: String,
+    replace: String,
+    focus: AddField,
+    error: Option<String>,
+}
+
+impl AddMatchForm {
+    fn new(trigger: String) -> Self {
+        Self {
+            trigger,
+            replace: String::new(),
+            focus: AddField::Trigger,
+            error: None,
+        }
+    }
 }
 
 impl App {
@@ -151,6 +177,150 @@ impl App {
         self.status = format!("reloaded {} matches", self.entries.len());
     }
 
+    fn open_add_form(&mut self) {
+        let prefill = self.query.clone();
+        self.adding = Some(AddMatchForm::new(prefill));
+    }
+
+    fn handle_add_paste(&mut self, text: &str) {
+        let Some(form) = self.adding.as_mut() else {
+            return;
+        };
+        match form.focus {
+            AddField::Trigger => {
+                form.trigger
+                    .extend(text.chars().filter(|c| !c.is_control()));
+            }
+            AddField::Replace => {
+                let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+                form.replace.push_str(&normalized);
+            }
+        }
+        form.error = None;
+    }
+
+    fn handle_add_key(&mut self, key: crossterm::event::KeyEvent, ctrl: bool, alt: bool) {
+        if key.code == KeyCode::Esc {
+            self.adding = None;
+            return;
+        }
+        let mut save = false;
+        {
+            let Some(form) = self.adding.as_mut() else {
+                return;
+            };
+            form.error = None;
+            match key.code {
+                KeyCode::Tab | KeyCode::Down => {
+                    form.focus = if form.focus == AddField::Trigger {
+                        AddField::Replace
+                    } else {
+                        AddField::Trigger
+                    };
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    form.focus = if form.focus == AddField::Replace {
+                        AddField::Trigger
+                    } else {
+                        AddField::Replace
+                    };
+                }
+                KeyCode::Enter if alt => {
+                    if form.focus == AddField::Replace {
+                        form.replace.push('\n');
+                    }
+                }
+                KeyCode::Char('j') if ctrl => {
+                    if form.focus == AddField::Replace {
+                        form.replace.push('\n');
+                    }
+                }
+                KeyCode::Char('s') if ctrl => save = true,
+                KeyCode::Enter => match form.focus {
+                    AddField::Trigger => {
+                        if form.trigger.trim().is_empty() {
+                            form.error = Some("trigger is required".into());
+                        } else {
+                            form.focus = AddField::Replace;
+                        }
+                    }
+                    AddField::Replace => save = true,
+                },
+                KeyCode::Backspace => match form.focus {
+                    AddField::Trigger => {
+                        form.trigger.pop();
+                    }
+                    AddField::Replace => {
+                        form.replace.pop();
+                    }
+                },
+                KeyCode::Char('u') if ctrl => match form.focus {
+                    AddField::Trigger => form.trigger.clear(),
+                    AddField::Replace => form.replace.clear(),
+                },
+                KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => match form.focus {
+                    AddField::Trigger => form.trigger.push(c),
+                    AddField::Replace => form.replace.push(c),
+                },
+                _ => {}
+            }
+        }
+        if save {
+            self.save_add_form();
+        }
+    }
+
+    fn save_add_form(&mut self) {
+        let Some(form) = self.adding.as_ref() else {
+            return;
+        };
+        let trigger = form.trigger.clone();
+        let replace = form.replace.clone();
+        if trigger.trim().is_empty() {
+            if let Some(f) = self.adding.as_mut() {
+                f.error = Some("trigger is required".into());
+            }
+            return;
+        }
+        if replace.is_empty() {
+            if let Some(f) = self.adding.as_mut() {
+                f.error = Some("replace text is required".into());
+                f.focus = AddField::Replace;
+            }
+            return;
+        }
+        match config::append_tui_match(&self.root, &trigger, &replace) {
+            Ok(path) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.adding = None;
+                self.query.clear();
+                self.reload();
+                if let Some(pos) = self.visible.iter().position(|&index| {
+                    self.entries[index].path == path
+                        && self.entries[index].trigger == trigger
+                }) {
+                    self.selected = pos;
+                    self.list_state.select(Some(pos));
+                }
+                // Ask the daemon to reload now so selecting the new match
+                // immediately afterwards sees it in the engine too.
+                if let Some(stream) = self.stream.as_mut() {
+                    let _ = writeln!(stream, "RELOAD");
+                    let _ = stream.flush();
+                }
+                self.status = format!("added '{}' to {name}", trigger.escape_debug());
+            }
+            Err(err) => {
+                if let Some(f) = self.adding.as_mut() {
+                    f.error = Some(err.to_string());
+                }
+            }
+        }
+    }
+
     fn event_loop(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
         loop {
             terminal.draw(|frame| self.draw(frame))?;
@@ -158,15 +328,24 @@ impl App {
             if !event::poll(Duration::from_millis(150))? {
                 continue;
             }
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let (key, ctrl, alt) = match event::read()? {
+                Event::Paste(text) => {
+                    if self.adding.is_some() {
+                        self.handle_add_paste(&text);
+                    }
+                    continue;
+                }
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                    let alt = key.modifiers.contains(KeyModifiers::ALT);
+                    (key, ctrl, alt)
+                }
+                _ => continue,
             };
-            if key.kind != KeyEventKind::Press {
+            if self.adding.is_some() {
+                self.handle_add_key(key, ctrl, alt);
                 continue;
             }
-
-            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            let alt = key.modifiers.contains(KeyModifiers::ALT);
 
             match key.code {
                 KeyCode::Esc => return Ok(()),
@@ -197,6 +376,7 @@ impl App {
                         self.edit(terminal, &path)?;
                     }
                 }
+                KeyCode::Char('a') if ctrl => self.open_add_form(),
                 KeyCode::Char('u') if ctrl => {
                     self.query.clear();
                     self.refresh();
@@ -355,6 +535,8 @@ impl App {
             Span::raw(" move  "),
             Span::styled("Enter", Style::default().fg(Color::Cyan)),
             Span::raw(" insert  "),
+            Span::styled("Ctrl-A", Style::default().fg(Color::Cyan)),
+            Span::raw(" add  "),
             Span::styled("Ctrl-E", Style::default().fg(Color::Cyan)),
             Span::raw(" edit  "),
             Span::styled("Esc", Style::default().fg(Color::Cyan)),
@@ -372,6 +554,102 @@ impl App {
             )),
         ]);
         frame.render_widget(footer, areas[2]);
+
+        if let Some(form) = &self.adding {
+            self.draw_add_modal(frame, form);
+        }
+    }
+
+    fn draw_add_modal(&self, frame: &mut Frame, form: &AddMatchForm) {
+        let area = frame.area();
+        let avail_w = area.width.saturating_sub(4);
+        let width = avail_w.min(78).max(avail_w.min(44));
+        let avail_h = area.height.saturating_sub(4);
+        let height = avail_h.min(16).max(avail_h.min(10));
+        let pop = Rect {
+            x: area.x + area.width.saturating_sub(width) / 2,
+            y: area.y + area.height.saturating_sub(height) / 2,
+            width,
+            height,
+        };
+        frame.render_widget(Clear, pop);
+        frame.render_widget(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!(" new match · {} ", if let Some(err) = &form.error { err.as_str() } else { "saved to hyprspanso.yml" }))
+                .border_style(if form.error.is_some() {
+                    Style::default().fg(Color::Red)
+                } else {
+                    Style::default().fg(Color::Cyan)
+                }),
+            pop,
+        );
+        let inner = Rect {
+            x: pop.x + 1,
+            y: pop.y + 1,
+            width: pop.width.saturating_sub(2),
+            height: pop.height.saturating_sub(2),
+        };
+        let chunks = Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Min(4),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+
+        let trigger_focused = form.focus == AddField::Trigger;
+        let trigger_block = Block::default()
+            .borders(Borders::ALL)
+            .title(if trigger_focused { " trigger ● " } else { " trigger " })
+            .border_style(if trigger_focused {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            });
+        let mut trigger_line = vec![Span::raw(form.trigger.as_str())];
+        if trigger_focused {
+            trigger_line.push(Span::styled("▏", Style::default().fg(Color::Cyan)));
+        }
+        frame.render_widget(
+            Paragraph::new(Line::from(trigger_line)).block(trigger_block),
+            chunks[0],
+        );
+
+        let replace_focused = form.focus == AddField::Replace;
+        let replace_block = Block::default()
+            .borders(Borders::ALL)
+            .title(if replace_focused {
+                " replace ● · Alt+Enter newline "
+            } else {
+                " replace "
+            })
+            .border_style(if replace_focused {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            });
+        let mut replace_text = form.replace.clone();
+        if replace_focused {
+            replace_text.push('▏');
+        }
+        frame.render_widget(
+            Paragraph::new(replace_text)
+                .block(replace_block)
+                .wrap(Wrap { trim: false }),
+            chunks[1],
+        );
+
+        let hint = Line::from(vec![
+            Span::styled("Tab", Style::default().fg(Color::Cyan)),
+            Span::raw(" switch  "),
+            Span::styled("Enter", Style::default().fg(Color::Cyan)),
+            Span::raw(" next/save  "),
+            Span::styled("Alt+Enter", Style::default().fg(Color::Cyan)),
+            Span::raw(" newline  "),
+            Span::styled("Esc", Style::default().fg(Color::Cyan)),
+            Span::raw(" cancel"),
+        ]);
+        frame.render_widget(Paragraph::new(hint), chunks[2]);
     }
 }
 
@@ -473,6 +751,14 @@ mod tests {
         let contiguous = fuzzy("lavanderias", "lavan").unwrap();
         let scattered = fuzzy("l-a-v-a-n", "lavan").unwrap();
         assert!(contiguous > scattered);
+    }
+
+    #[test]
+    fn add_form_prefills_query() {
+        let form = AddMatchForm::new("ingreso".into());
+        assert_eq!(form.trigger, "ingreso");
+        assert_eq!(form.focus, AddField::Trigger);
+        assert!(form.replace.is_empty());
     }
 
     #[test]
